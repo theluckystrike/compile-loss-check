@@ -94,7 +94,24 @@ export class CompileLossCheckSettingTab extends PluginSettingTab {
 	productSettingDefinitions(): SettingDefinitionItem[] {
 		const n = this.plugin.settings.profiles.length;
 		return [
-			{ name: 'Pro catalog value', visible: () => !this.plugin.pro || proNoticeKind(this.plugin.pro) === 'pitch', render: (setting: Setting) => { setting.settingEl.empty(); renderProValueCard(setting.settingEl, { pluginId: 'compile-loss-check', surface: 'settings', detail: PRO_UI.proSummary }); } }, ...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
+			{
+				name: 'Pro catalog value',
+				visible: () => !this.plugin.pro || proNoticeKind(this.plugin.pro) === 'pitch',
+				render: (setting: Setting) => {
+					setting.settingEl.empty();
+					renderProValueCard(setting.settingEl, {
+						pluginId: 'compile-loss-check',
+						surface: 'settings',
+						detail: PRO_UI.proSummary,
+						proFeatures: [
+							'Save named comparison profiles with paragraph and scene exclusions',
+							'Check multiple compiled manuscript notes together in one report',
+							'Keep a searchable history of your last 200 compile check reports',
+						],
+					});
+				},
+			},
+			...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
 			{
 				name: 'Report folder',
 				desc: 'Folder for new reports. Leave empty to save each report next to its compiled note. The plugin makes the folder if it does not exist.',
