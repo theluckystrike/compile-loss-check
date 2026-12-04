@@ -90,7 +90,8 @@ export const STRICT_RULE =
 
 /** Collapses each run of whitespace to one space and removes it at the two ends. */
 export function normalizeText(s: string): string {
-	return s.replace(/\s+/g, ' ').trim();
+	if (typeof s !== 'string') return '';
+	return s.replace(/\uFEFF/g, '').replace(/\s+/g, ' ').trim();
 }
 
 /** Lines that are only a thematic break (---, ***, ___). They hold no text, so the check skips them. */
@@ -111,7 +112,8 @@ function isProperties(frontmatter: string): boolean {
 
 /** Splits a note into paragraphs. Ignores only an initial frontmatter block of YAML properties. Blank lines separate paragraphs. */
 export function splitParagraphs(content: string): Paragraph[] {
-	const text = content.replace(/\r\n?/g, '\n');
+	if (typeof content !== 'string') return [];
+	const text = content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
 	const fm = getFrontMatterInfo(text);
 	const start = fm.exists && isProperties(fm.frontmatter) ? fm.contentStart : 0;
 	const skipped = start > 0 ? text.slice(0, start).split('\n').length - 1 : 0;
@@ -139,8 +141,10 @@ export function splitParagraphs(content: string): Paragraph[] {
 
 /** Joins a folder and a relative path. Handles ".", ".." and "/". Returns null when the path leaves the vault. */
 export function joinPath(dir: string, rel: string): string | null {
-	const parts = dir.split('/').filter((p) => p !== '');
-	for (const p of rel.split('/')) {
+	const safeDir = typeof dir === 'string' ? dir.replace(/^\uFEFF/, '').replace(/\\/g, '/') : '';
+	const safeRel = typeof rel === 'string' ? rel.replace(/^\uFEFF/, '').replace(/\\/g, '/') : '';
+	const parts = safeDir.split('/').filter((p) => p !== '');
+	for (const p of safeRel.split('/')) {
 		if (p === '' || p === '.') continue;
 		if (p === '..') {
 			if (!parts.length) return null;
@@ -151,14 +155,17 @@ export function joinPath(dir: string, rel: string): string | null {
 }
 
 function dirOf(path: string): string {
-	const i = path.lastIndexOf('/');
-	return i < 0 ? '' : path.slice(0, i);
+	const safe = typeof path === 'string' ? path.replace(/^\uFEFF/, '').replace(/\\/g, '/') : '';
+	const i = safe.lastIndexOf('/');
+	return i < 0 ? '' : safe.slice(0, i);
 }
 
 /** Reads the saved scene order of a Longform index note. */
 export function parseSceneOrder(indexPath: string, indexText: string): SceneOrder {
 	const fail = (e: string): SceneOrder => ({ scenes: [], errors: [e] });
-	const fm = getFrontMatterInfo(indexText.replace(/\r\n?/g, '\n'));
+	if (typeof indexText !== 'string') return fail('The index note has no frontmatter.');
+	const safeIndexPath = typeof indexPath === 'string' ? indexPath.replace(/^\uFEFF/, '').replace(/\\/g, '/') : '';
+	const fm = getFrontMatterInfo(indexText.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'));
 	if (!fm.exists) return fail('The index note has no frontmatter.');
 	let data: unknown;
 	try {
@@ -173,13 +180,19 @@ export function parseSceneOrder(indexPath: string, indexText: string): SceneOrde
 	if (conf.format !== 'scenes') return fail(`The longform format is "${String(conf.format)}". Only "scenes" is supported.`);
 	const sceneFolder = conf.sceneFolder === undefined || conf.sceneFolder === null ? '/' : conf.sceneFolder;
 	if (typeof sceneFolder !== 'string') return fail('The longform sceneFolder is not text.');
-	const folder = joinPath(dirOf(indexPath), sceneFolder);
+	const folder = joinPath(dirOf(safeIndexPath), sceneFolder);
 	if (folder === null) return fail(`The sceneFolder "${sceneFolder}" is outside the vault.`);
 	if (!Array.isArray(conf.scenes)) return fail('The longform property has no scenes list.');
 	const scenes: Scene[] = [];
 	const errors: string[] = [];
 	const seen = new Set<string>();
+	const active = new Set<unknown>();
 	const walk = (list: unknown[], depth: number, where: string) => {
+		if (depth > 64 || active.has(list)) {
+			errors.push(`The scene list is too deep or has a cycle at position ${where || 'root'}.`);
+			return;
+		}
+		active.add(list);
 		let parent = depth > 0;
 		list.forEach((item, i) => {
 			const pos = `${where}${i + 1}`;
@@ -200,6 +213,7 @@ export function parseSceneOrder(indexPath: string, indexText: string): SceneOrde
 			seen.add(item);
 			scenes.push({ name: item, path: folder ? `${folder}/${item}.md` : `${item}.md`, depth });
 		});
+		active.delete(list);
 	};
 	walk(conf.scenes, 0, '');
 	if (!scenes.length && !errors.length) errors.push('The scene list is empty.');
@@ -214,16 +228,25 @@ function straightQuotes(s: string): string {
 
 /** Compares source paragraphs with compiled paragraphs by occurrence count. */
 export function compareParagraphs(sources: { path: string; paragraphs: Paragraph[] }[], output: Paragraph[], exclusions: Exclusions = {}): Pick<CheckResult, 'checked' | 'excluded' | 'unmatched'> {
-	const skipText = new Set((exclusions.texts ?? []).map(normalizeText).filter((t) => t !== ''));
-	const skipPath = new Set(exclusions.paths ?? []);
+	const safeSources = Array.isArray(sources) ? sources : [];
+	const safeOutput = Array.isArray(output) ? output : [];
+	const safeExclusions = exclusions && typeof exclusions === 'object' ? exclusions : {};
+	const skipText = new Set((Array.isArray(safeExclusions.texts) ? safeExclusions.texts : []).map(normalizeText).filter((t) => t !== ''));
+	const skipPath = new Set((Array.isArray(safeExclusions.paths) ? safeExclusions.paths : []).filter((p): p is string => typeof p === 'string').map((p) => p.replace(/\\/g, '/')));
 	const outCount = new Map<string, number>();
-	for (const p of output) outCount.set(p.text, (outCount.get(p.text) ?? 0) + 1);
+	for (const p of safeOutput) {
+		if (!p || typeof p.text !== 'string') continue;
+		outCount.set(p.text, (outCount.get(p.text) ?? 0) + 1);
+	}
 	const src = new Map<string, Place[]>();
 	let checked = 0;
 	let excluded = 0;
-	for (const s of sources) {
+	for (const s of safeSources) {
+		if (!s || typeof s.path !== 'string' || !Array.isArray(s.paragraphs)) continue;
+		const normalizedPath = s.path.replace(/\\/g, '/');
 		for (const p of s.paragraphs) {
-			if (skipPath.has(s.path) || skipText.has(p.text)) {
+			if (!p || typeof p.text !== 'string') continue;
+			if (skipPath.has(normalizedPath) || skipText.has(p.text)) {
 				excluded++;
 				continue;
 			}
@@ -241,13 +264,13 @@ export function compareParagraphs(sources: { path: string; paragraphs: Paragraph
 		unmatched.push({ text, missing, sourceCount: places.length, outputCount: o, places, uncertain: missing < places.length, hint: null });
 	}
 	if (unmatched.length) {
-		const straight = new Set(output.map((p) => straightQuotes(p.text)));
+		const straight = new Set(safeOutput.filter((p) => p && typeof p.text === 'string').map((p) => straightQuotes(p.text)));
 		for (const u of unmatched.slice(0, MAX_HINTS)) {
 			if (u.outputCount === 0 && straight.has(straightQuotes(u.text))) {
 				u.hint = 'quotes';
 				continue;
 			}
-			if (output.some((p) => p.text.length > u.text.length && p.text.includes(u.text))) u.hint = 'inside';
+			if (safeOutput.some((p) => p && typeof p.text === 'string' && p.text.length > u.text.length && p.text.includes(u.text))) u.hint = 'inside';
 		}
 	}
 	return { checked, excluded, unmatched };
@@ -255,21 +278,25 @@ export function compareParagraphs(sources: { path: string; paragraphs: Paragraph
 
 /** The full check: scene order, missing files, changed files, size limit and the comparison. */
 export function checkCompile(input: CheckInput): CheckResult {
+	const empty = (st: Status, errs: string[]): CheckResult => ({ status: st, errors: errs, scenes: [], checked: 0, outputParagraphs: 0, excluded: 0, unmatched: [] });
+	if (!input || typeof input !== 'object') return empty('incomplete', ['The check input is missing.']);
+	const outputPath = typeof input.outputPath === 'string' ? input.outputPath.replace(/\\/g, '/') : '';
+	const outputText = typeof input.outputText === 'string' ? input.outputText : '';
+	const files = input.files && typeof input.files === 'object' ? input.files : {};
 	const order = parseSceneOrder(input.indexPath, input.indexText);
 	const errors = [...order.errors];
-	const changed = input.changed ?? [];
-	const empty = (st: Status, errs: string[]): CheckResult => ({ status: st, errors: errs, scenes: [], checked: 0, outputParagraphs: 0, excluded: 0, unmatched: [] });
+	const changed = Array.isArray(input.changed) ? input.changed : [];
 	if (changed.length) {
 		return empty('incomplete', [...changed.map((p) => `"${p}" changed during the scan. Run a new scan.`)]);
 	}
 	if (order.scenes.length > MAX_SCENES) return empty('incomplete', errors);
-	if (order.scenes.some((s) => s.path === input.outputPath)) errors.push(`The compiled note "${input.outputPath}" is also a scene.`);
+	if (order.scenes.some((s) => s.path === outputPath)) errors.push(`The compiled note "${outputPath}" is also a scene.`);
 	const read: string[] = [];
 	const sources: { path: string; paragraphs: Paragraph[] }[] = [];
-	let chars = input.outputText.length;
+	let chars = outputText.length;
 	for (const s of order.scenes) {
-		const text = input.files[s.path];
-		if (text === undefined) {
+		const text = Object.prototype.hasOwnProperty.call(files, s.path) ? files[s.path] : undefined;
+		if (typeof text !== 'string') {
 			errors.push(`The scene "${s.name}" has no note at "${s.path}".`);
 			continue;
 		}
@@ -278,7 +305,7 @@ export function checkCompile(input: CheckInput): CheckResult {
 		sources.push({ path: s.path, paragraphs: splitParagraphs(text) });
 	}
 	if (chars > MAX_CHARS) return empty('incomplete', [...errors, `The notes have ${chars} characters. The limit is ${MAX_CHARS}.`]);
-	const output = splitParagraphs(input.outputText);
+	const output = splitParagraphs(outputText);
 	const cmp = compareParagraphs(sources, output, input.exclusions);
 	const status: Status = errors.length ? 'incomplete' : cmp.unmatched.length ? 'mismatch' : 'pass';
 	return { status, errors, scenes: read, checked: cmp.checked, outputParagraphs: output.length, excluded: cmp.excluded, unmatched: cmp.unmatched };
@@ -286,15 +313,20 @@ export function checkCompile(input: CheckInput): CheckResult {
 
 /** "2026-10-13 0930" in local time, for report names. */
 export function fileStamp(d: Date): string {
+	if (!(d instanceof Date) || !Number.isFinite(d.getTime())) return '0000-00-00 0000';
 	const p = (n: number) => String(n).padStart(2, '0');
 	return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}${p(d.getMinutes())}`;
 }
 
 /** The first free report path: base.md, then base 2.md, base 3.md. Never a path in taken. */
 export function reportPath(folder: string, base: string, taken: string[]): string {
-	const has = new Set(taken);
-	const prefix = folder ? `${folder}/` : '';
-	const safe = base.replace(/[\\/:*?"<>|#^[\]]/g, '-');
+	const has = new Set(Array.isArray(taken) ? taken : []);
+	const cleanFolder = typeof folder === 'string' ? folder.replace(/^\uFEFF/, '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : '';
+	const prefix = cleanFolder ? `${cleanFolder}/` : '';
+	const rawBase = typeof base === 'string' ? base.replace(/\uFEFF/g, '') : '';
+	let safe = [...rawBase].map((c) => c.charCodeAt(0) < 32 ? '-' : c).join('').replace(/[\\/:*?"<>|#^[\]]/g, '-').trim().replace(/^[. ]+|[. ]+$/g, '');
+	if (!safe) safe = 'Compile check';
+	if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(safe)) safe = `Report ${safe}`;
 	for (let n = 1; ; n++) {
 		const p = `${prefix}${safe}${n === 1 ? '' : ` ${n}`}.md`;
 		if (!has.has(p)) return p;

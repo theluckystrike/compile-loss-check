@@ -64,15 +64,15 @@ function normalizeEntry(v: unknown): HistoryEntry | null {
 		indexPath: h.indexPath,
 		outputPaths: strings(h.outputPaths),
 		status: STATUSES.includes(h.status as Status) ? (h.status as Status) : 'incomplete',
-		unmatched: typeof h.unmatched === 'number' && Number.isFinite(h.unmatched) ? h.unmatched : 0,
+		unmatched: typeof h.unmatched === 'number' && Number.isFinite(h.unmatched) && h.unmatched >= 0 ? Math.floor(h.unmatched) : 0,
 		reportPath: h.reportPath,
 	};
 }
 
 /** Fills gaps and drops bad values from saved data, so old or hand-edited data.json never breaks the plugin. */
 export function normalizeSettings(saved: Partial<CompileLossCheckSettings> | null | undefined): CompileLossCheckSettings {
-	const s = saved ?? {};
-	const folder = typeof s.reportFolder === 'string' ? s.reportFolder.trim().replace(/^\/+|\/+$/g, '') : DEFAULT_SETTINGS.reportFolder;
+	const s = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+	const folder = typeof s.reportFolder === 'string' ? s.reportFolder.replace(/^\uFEFF/, '').replace(/\\/g, '/').trim().replace(/^\/+|\/+$/g, '') : DEFAULT_SETTINGS.reportFolder;
 	const profiles = Array.isArray(s.profiles) ? s.profiles.map(normalizeProfile).filter((p): p is Profile => p !== null) : [];
 	const history = Array.isArray(s.history) ? s.history.map(normalizeEntry).filter((h): h is HistoryEntry => h !== null) : [];
 	return { reportFolder: folder, profiles, history: history.slice(-HISTORY_MAX) };

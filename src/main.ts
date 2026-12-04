@@ -70,6 +70,15 @@ export default class CompileLossCheckPlugin extends Plugin {
 	}
 
 	onunload(): void {
+		try {
+			this.lastModal?.close();
+		} catch {
+			// ignore close errors on unload
+		}
+		this.lastModal = null;
+		this.last = null;
+		this.settingTab = null;
+		this.pro = null;
 		resetPro();
 	}
 
@@ -120,13 +129,17 @@ export default class CompileLossCheckPlugin extends Plugin {
 	async runCheck(indexPath: string, outputPaths: string[], opts: RunOptions = {}): Promise<RunOutcome> {
 		const vault = this.app.vault;
 		const modal = opts.modal;
+		const normIndexPath = typeof indexPath === 'string' && indexPath.trim() ? normalizePath(indexPath.replace(/\\/g, '/')) : '';
+		const normOutputPaths = Array.isArray(outputPaths)
+			? outputPaths.filter((p): p is string => typeof p === 'string' && p.trim().length > 0).map((p) => normalizePath(p.replace(/\\/g, '/')))
+			: [];
 		const changed = new Set<string>();
 		const ref = vault.on('modify', (f: TAbstractFile) => changed.add(f.path));
 		const runs: RunOutcome['runs'] = [];
 		try {
-			const indexFile = vault.getAbstractFileByPath(indexPath);
+			const indexFile = normIndexPath ? vault.getAbstractFileByPath(normIndexPath) : null;
 			const indexText = indexFile instanceof TFile ? await vault.read(indexFile) : '';
-			const order = parseSceneOrder(indexPath, indexText);
+			const order = parseSceneOrder(normIndexPath, indexText);
 			const files: Record<string, string> = {};
 			let n = 0;
 			// Over the scene limit the check is incomplete, so it reads no scene.
@@ -139,14 +152,14 @@ export default class CompileLossCheckPlugin extends Plugin {
 					await new Promise((r) => window.setTimeout(r, 0));
 				}
 			}
-			for (const outputPath of outputPaths) {
+			for (const outputPath of normOutputPaths) {
 				const of = vault.getAbstractFileByPath(outputPath);
 				const outputText = of instanceof TFile ? await vault.read(of) : '';
 				modal?.setProgress(`Comparing with ${outputPath}.`);
 				await new Promise((r) => window.setTimeout(r, 0));
-				const watched = [indexPath, outputPath, ...order.scenes.map((s) => s.path)];
-				const result = checkCompile({ indexPath, indexText, outputPath, outputText, files, changed: watched.filter((p) => changed.has(p)), exclusions: opts.exclusions });
-				if (!(indexFile instanceof TFile)) result.errors.unshift(`The index note "${indexPath}" does not exist.`);
+				const watched = [normIndexPath, outputPath, ...order.scenes.map((s) => s.path)];
+				const result = checkCompile({ indexPath: normIndexPath, indexText, outputPath, outputText, files, changed: watched.filter((p) => changed.has(p)), exclusions: opts.exclusions });
+				if (!(indexFile instanceof TFile)) result.errors.unshift(`The index note "${normIndexPath}" does not exist.`);
 				if (!(of instanceof TFile)) result.errors.unshift(`The compiled note "${outputPath}" does not exist.`);
 				if (result.errors.length) result.status = 'incomplete';
 				runs.push({ outputPath, result });
@@ -154,11 +167,11 @@ export default class CompileLossCheckPlugin extends Plugin {
 		} finally {
 			vault.offref(ref);
 		}
-		this.last = { indexPath, outputPaths: [...outputPaths] };
+		this.last = { indexPath: normIndexPath, outputPaths: [...normOutputPaths] };
 		let saved: string | null = null;
 		let reportError: string | undefined;
 		try {
-			saved = await this.saveReport(indexPath, runs, opts.profile);
+			saved = await this.saveReport(normIndexPath, runs, opts.profile);
 		} catch (e) {
 			reportError = `The report was not saved: ${e instanceof Error ? e.message : String(e)}`;
 		}
@@ -167,8 +180,8 @@ export default class CompileLossCheckPlugin extends Plugin {
 			this.settings.history.push({
 				date: fileStamp(new Date()),
 				profile: opts.profile ?? '',
-				indexPath,
-				outputPaths: [...outputPaths],
+				indexPath: normIndexPath,
+				outputPaths: [...normOutputPaths],
 				status: worst,
 				unmatched: runs.reduce((a, r) => a + r.result.unmatched.length, 0),
 				reportPath: saved,

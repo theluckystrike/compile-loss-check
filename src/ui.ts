@@ -80,6 +80,10 @@ export class CheckModal extends Modal {
 		this.bodyEl = this.contentEl.createDiv({ cls: 'clc-body' });
 	}
 
+	onClose(): void {
+		this.contentEl.empty();
+	}
+
 	setProgress(text: string): void {
 		this.progressEl.setText(text);
 	}
@@ -140,6 +144,10 @@ export class ProfileModal extends Modal {
 		this.render();
 	}
 
+	onClose(): void {
+		this.contentEl.empty();
+	}
+
 	private render(): void {
 		const el = this.contentEl;
 		el.empty();
@@ -158,11 +166,11 @@ export class ProfileModal extends Modal {
 		new Setting(el)
 			.setName('Paragraphs to skip')
 			.setDesc('One paragraph text for each line. The check skips source paragraphs with this text.')
-			.addTextArea((t) => t.setValue(d.excludeTexts.join('\n')).onChange((v) => (d.excludeTexts = v.split('\n').filter((x) => x.trim()))));
+			.addTextArea((t) => t.setValue(d.excludeTexts.join('\n')).onChange((v) => (d.excludeTexts = v.replace(/\r\n?/g, '\n').split('\n').filter((x) => x.trim()))));
 		new Setting(el)
 			.setName('Scenes to skip')
 			.setDesc('One scene note path for each line, with the folder and the .md extension.')
-			.addTextArea((t) => t.setValue(d.excludePaths.join('\n')).onChange((v) => (d.excludePaths = v.split('\n').map((x) => x.trim()).filter((x) => x))));
+			.addTextArea((t) => t.setValue(d.excludePaths.join('\n')).onChange((v) => (d.excludePaths = v.replace(/\r\n?/g, '\n').split('\n').map((x) => x.trim()).filter((x) => x))));
 		new Setting(el).addButton((b) =>
 			b
 				.setButtonText('Save')
